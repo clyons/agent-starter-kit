@@ -149,9 +149,11 @@ Clears the `.next` cache and restarts the dev server on `:3000` after every `git
 
 Activated by `setup.sh` via `git config core.hooksPath .githooks`.
 
-### `conductor.json` and `scripts/conductor-setup.sh`
+### `.conductor/settings.toml` and `scripts/conductor-setup.sh`
 
 Configures Conductor workspace setup. New workspaces share the root checkout's `.env.local` via symlink, but the setup script refuses to overwrite divergent workspace secrets. If a workspace already has a real `.env.local` with identical content, it replaces that file with the symlink. If the file differs, setup exits with a warning so you can inspect it manually.
+
+Conductor previously used repo-level `conductor.json` for this setup hook. Existing repos with `conductor.json` can keep using it, but new shared repo settings should live in `.conductor/settings.toml`. Once `.conductor/settings.toml` exists, Conductor prefers it over the legacy JSON file.
 
 ---
 
