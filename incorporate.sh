@@ -71,12 +71,16 @@ copy_file "$SOURCE/.github/pull_request_template.md"          ".github/pull_requ
 copy_file "$SOURCE/.agent/PLANS.md"                           ".agent/PLANS.md"
 copy_file "$SOURCE/.agent/execplans/TEMPLATE.md"              ".agent/execplans/TEMPLATE.md"
 copy_file "$SOURCE/.agent/execplans/README.md"                ".agent/execplans/README.md"
-copy_file "$SOURCE/conductor.json"                            "conductor.json"
+copy_file "$SOURCE/.conductor/settings.toml"                  ".conductor/settings.toml"
 copy_file "$SOURCE/.githooks/post-merge"                      ".githooks/post-merge"
 copy_file "$SOURCE/scripts/conductor-setup.sh"                "scripts/conductor-setup.sh"
 copy_file "$SOURCE/scripts/publish-1password-secrets.ts"      "scripts/publish-1password-secrets.ts"
 copy_file "$SOURCE/scripts/refresh-1password-secrets.ts"      "scripts/refresh-1password-secrets.ts"
 copy_file "$SOURCE/docs/operations/1password-env-sync.md"     "docs/operations/1password-env-sync.md"
+
+if [ -f "$TARGET/conductor.json" ]; then
+  echo "  NOTE: conductor.json exists in target and is legacy. Conductor will prefer .conductor/settings.toml once present."
+fi
 
 # AGENTS.md and CLAUDE.md: always skip if exist — these need manual merging
 for f in AGENTS.md CLAUDE.md; do
