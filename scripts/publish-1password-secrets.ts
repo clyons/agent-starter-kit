@@ -56,6 +56,13 @@ interface OpItemTemplate {
   [key: string]: unknown
 }
 
+interface OpItemIdentity {
+  id: string
+  title: string
+}
+
+type OpItem = OpItemTemplate & OpItemIdentity & { category: string }
+
 function parseArgs(argv: string[]): Args {
   let item = 'dev:{{REPO_NAME}}'
   let dryRun = false
@@ -104,15 +111,95 @@ async function parseEnvFile(path: string): Promise<Record<string, string>> {
   return result
 }
 
-async function readItem(item: string): Promise<OpItemTemplate | undefined> {
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function hasItemIdentity(value: unknown): value is OpItemIdentity {
+  return isRecord(value) &&
+    typeof value.id === 'string' && value.id.trim().length > 0 &&
+    typeof value.title === 'string'
+}
+
+function isOpField(value: unknown): value is OpField {
+  return isRecord(value) &&
+    (typeof value.id === 'string' || typeof value.label === 'string') &&
+    (value.label === undefined || typeof value.label === 'string') &&
+    (value.type === undefined || typeof value.type === 'string') &&
+    (value.value === undefined || typeof value.value === 'string')
+}
+
+function isOpItem(value: unknown): value is OpItem {
+  return isRecord(value) && hasItemIdentity(value) &&
+    typeof value.category === 'string' && value.category.trim().length > 0 &&
+    (value.fields === undefined || (Array.isArray(value.fields) && value.fields.every(isOpField)))
+}
+
+function parseOpJson(stdout: string, command: 'get' | 'list'): unknown {
   try {
-    const { stdout } = await execFileAsync('op', ['item', 'get', item, '--format', 'json'], {
-      maxBuffer: 10 * 1024 * 1024,
-    })
-    return JSON.parse(stdout) as OpItemTemplate
+    return JSON.parse(stdout)
   } catch {
+    throw new Error(`1Password item ${command} returned malformed JSON.`)
+  }
+}
+
+function isMissingItemError(error: unknown, item: string): boolean {
+  if (!isRecord(error) || error.code !== 1 || typeof error.stderr !== 'string' ||
+      typeof error.stdout !== 'string' || error.stdout.trim() !== '') {
+    return false
+  }
+
+  // The CLI uses exit 1 for unrelated failures too. Match the whole diagnostic.
+  const diagnostic = error.stderr.trim().replace(/^\[ERROR\] \d{4}\/\d{2}\/\d{2} \d{2}:\d{2}:\d{2} /, '')
+  return diagnostic === `${JSON.stringify(item)} isn't an item. Specify the item with its UUID, name, or domain.`
+}
+
+const OP_READ_OPTIONS = { maxBuffer: 10 * 1024 * 1024 }
+
+async function confirmItemAbsent(item: string): Promise<void> {
+  let stdout: string
+  let stderr: string
+  try {
+    ({ stdout, stderr } = await execFileAsync(
+      'op', ['item', 'list', '--format', 'json', '--include-archive', '--cache=false'], OP_READ_OPTIONS,
+    ))
+  } catch {
+    throw new Error('1Password item list failed while confirming absence.')
+  }
+  if (stderr.trim()) {
+    throw new Error('1Password item list reported a diagnostic while confirming absence.')
+  }
+
+  const items = parseOpJson(stdout, 'list')
+  if (!Array.isArray(items) || !items.every(hasItemIdentity)) {
+    throw new Error('1Password item list returned an invalid item list.')
+  }
+
+  const selector = item.trim().toLowerCase()
+  if (items.some(({ id, title }) => id.toLowerCase() === selector || title.trim().toLowerCase() === selector)) {
+    throw new Error('1Password item list found a matching item. Verify the item title or use its ID.')
+  }
+}
+
+async function readItem(item: string): Promise<OpItem | undefined> {
+  let stdout: string
+  try {
+    ({ stdout } = await execFileAsync(
+      'op', ['item', 'get', '--format', 'json', '--no-color', '--', item], OP_READ_OPTIONS,
+    ))
+  } catch (error) {
+    if (!isMissingItemError(error, item)) {
+      throw new Error('1Password item get failed. Check CLI access and verify the item title or ID.')
+    }
+    await confirmItemAbsent(item)
     return undefined
   }
+
+  const existing = parseOpJson(stdout, 'get')
+  if (!isOpItem(existing)) {
+    throw new Error('1Password item get returned invalid item data.')
+  }
+  return existing
 }
 
 function buildField(label: string, value: string): OpField {
@@ -223,7 +310,7 @@ async function main() {
       if (upserted.length > 0 || args.prune) {
         const template = mergeFieldsIntoTemplate(existing, fields, args.prune)
         await withTemplateFile(template, async (path) => {
-          await execFileAsync('op', ['item', 'edit', args.item, '--template', path])
+          await execFileAsync('op', ['item', 'edit', '--template', path, '--', existing.id])
         })
       }
     }
